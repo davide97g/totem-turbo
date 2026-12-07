@@ -248,7 +248,7 @@ const P = {
 type State = "title" | "play" | "dying" | "over";
 let state: State = "title";
 let camX = 0;
-let speed = 170;
+let speed = 140;
 let speedMul = 1;
 let dist = 0;
 let pts = 0; // punti oltre ai metri
@@ -316,7 +316,11 @@ function checkMissions() {
   }
 }
 
-const D = () => clamp(dist / 3000, 0, 1);
+// difficoltà 0…1: parte quasi da zero e sale piano (al quadrato), al massimo a 8000 m. Prima (fino alla v12) era
+// lineare su 3000 m: troppo dura all'inizio.
+const D = () => clamp(dist / 8000, 0, 1) ** 2;
+const SPEED0 = 140;
+const speedAt = (m: number) => SPEED0 + Math.min(200, m * 0.03);
 
 function reset() {
   gates = [];
@@ -330,7 +334,7 @@ function reset() {
   booms = [];
   popups = [];
   camX = 0;
-  speed = 170;
+  speed = SPEED0;
   speedMul = 1;
   dist = 0;
   pts = 0;
@@ -351,8 +355,8 @@ function reset() {
   P.ground = true;
   nextX = VW + 80;
   nextRing = VW * 2.4;
-  probeT = 7;
-  beamT = 12;
+  probeT = 12;
+  beamT = 14;
   lastZone = 0;
   banner = 0;
   podCooldown = 2200;
@@ -379,7 +383,7 @@ function fillWorld() {
       nextRing = rx + rand(1300, 1800) + D() * 300;
       continue;
     }
-    nextX += spawnPattern(nextX) + speed * rand(0.55, 0.95) * (1 - D() * 0.3);
+    nextX += spawnPattern(nextX) + speed * rand(1.4, 2.1) * (1 - D() * 0.62);
   }
 }
 
@@ -411,7 +415,8 @@ function spawnPattern(x: number): number {
     gemLine(x + 30, y, 4);
     return 90;
   }
-  if (r < 0.24 || x < VW * 1.6) {
+  // all'inizio tanti cristalli e pause, poi sempre più ostacoli
+  if (r < 0.24 + 0.26 * (1 - d) || x < VW * 2.2) {
     // formazione di cristalli
     const k = rnd();
     const y = rand(bandTop() + 24, bandBot() - 40);
@@ -431,18 +436,20 @@ function spawnPattern(x: number): number {
     );
     return sh[0].length * 14;
   }
-  if (r < 0.44) {
+  // quale ostacolo: i più cattivi si sbloccano coi metri
+  const o = rnd();
+  if (o < 0.3 || (o >= 0.92 && dist < 700)) {
     // una barriera, a volte rotante
-    const len = rand(60, 92) + d * 40;
+    const len = rand(50, 76) + d * 56;
     const ang = pick([0, Math.PI / 2, Math.PI / 2, Math.PI / 4, -Math.PI / 4]);
     const spin = d > 0.2 && rnd() < 0.35 ? pick([-1, 1]) * rand(1, 1.8 + d) : 0;
     addGate(x + 30, rand(bandTop(), bandBot()), spin ? len * 0.85 : len, ang, { spin });
     if (rnd() < 0.6) gemLine(x - 10, rnd() < 0.5 ? bandTop() + 14 : bandBot() - 16, 5);
     return 60;
   }
-  if (r < 0.56) {
+  if (o < 0.48) {
     // porta: due verticali, si passa nel buco
-    const gap = 84 - d * 16;
+    const gap = 108 - d * 34;
     const mid = rand(bandTop() + gap / 2 + 24, bandBot() - gap / 2 - 24);
     const l1 = mid - gap / 2 - bandTop();
     const l2 = bandBot() - (mid + gap / 2);
@@ -451,7 +458,7 @@ function spawnPattern(x: number): number {
     gemLine(x - 30, mid, 6);
     return 60;
   }
-  if (r < 0.68) {
+  if (o < 0.64 && dist > 300) {
     // archi elettrici a intermittenza: colonne dal suolo e dal soffitto
     const n = d > 0.35 ? 3 : 2;
     const gap = Math.max(110, speed * 0.75);
@@ -463,7 +470,7 @@ function spawnPattern(x: number): number {
     }
     return n * gap;
   }
-  if (r < 0.8) {
+  if (o < 0.8) {
     // slalom: alto, basso, alto
     const n = d > 0.4 ? 3 : 2;
     const len = H * 0.5;
@@ -475,9 +482,9 @@ function spawnPattern(x: number): number {
     }
     return n * gap;
   }
-  if (r < 0.92 && dist > 250) {
+  if (o < 0.92 && dist > 500) {
     // sciame di asteroidi che vengono incontro
-    const n = rint(3, 4 + Math.round(d * 3));
+    const n = rint(2, 3 + Math.round(d * 4));
     for (let i = 0; i < n; i++) {
       const size = rnd() < 0.3 ? 2 : rnd() < 0.6 ? 1 : 0;
       const rr = [7, 11, 16][size];
@@ -693,7 +700,7 @@ function hitCenter() {
 
 function simulate(dt: number) {
   const playing = state === "play";
-  speed = 170 + Math.min(220, dist * 0.07);
+  speed = speedAt(dist);
   speedMul = lerp(speedMul, P.mount === "warp" ? 2.2 : 1, 1 - Math.exp(-dt * 4));
   let vx = speed * speedMul;
   if (state === "dying") {
@@ -729,6 +736,8 @@ function simulate(dt: number) {
 
   if (state !== "dying" || P.dvx > 0) fillWorld();
   const hc = hitCenter();
+  // colpi perdonati all'inizio: chi sfiora passa (−2 px a 0 m, +2 px a difficoltà piena, come prima della v13)
+  const slack = -2 + 4 * D();
   const canHit = playing && !autopilot;
   const warp = P.mount === "warp";
   const smash = (x: number, y: number) => {
@@ -753,7 +762,7 @@ function simulate(dt: number) {
     const bx = l.x + (ca * l.len) / 2;
     const by = l.y + (sa * l.len) / 2;
     const d = segDist(hc.x, hc.y, ax, ay, bx, by);
-    if (canHit && live && d < hc.r + 2) {
+    if (canHit && live && d < hc.r + slack) {
       if (warp) {
         l.dead = true;
         smash(l.x, l.y);
@@ -783,7 +792,7 @@ function simulate(dt: number) {
     const dx = r.x - hc.x;
     const dy = r.y - hc.y;
     const dd = Math.hypot(dx, dy);
-    if (canHit && dd < r.r * 0.85 + hc.r) {
+    if (canHit && dd < r.r * 0.85 + hc.r + slack - 2) {
       if (warp) {
         r.dead = true;
         smash(r.x, r.y);
@@ -798,12 +807,12 @@ function simulate(dt: number) {
   rocks = rocks.filter((r) => r.x > camX - 60 && !r.dead);
 
   // sonde cacciatrici: avviso sul bordo, aggancio, lancio
-  if (playing && !autopilot && dist > 150) {
+  if (playing && !autopilot && dist > 400) {
     probeT -= dt;
     if (probeT <= 0) {
       const n = D() > 0.45 && rnd() < 0.4 ? rint(2, 3) : 1;
       for (let i = 0; i < n; i++) probes.push({ y: n > 1 ? lerp(bandTop() + 20, bandBot() - 16, i / (n - 1)) : P.y, t: -i * 0.3, phase: "warn", x: VW + 30, near: false, dead: false });
-      probeT = rand(5, 8.5) - D() * 2.5;
+      probeT = rand(8, 12) - D() * 5;
     }
   }
   for (const r of probes) {
@@ -827,7 +836,7 @@ function simulate(dt: number) {
       if (rnd() < 0.9) parts.push({ x: r.x + camX + 10, y: r.y + rand(-1, 1), vx: rand(20, 80), vy: rand(-20, 20), life: 0.35, max: 0.35, color: pick(SPARK), size: 1, grav: 0, kind: "sq" });
       const dx = r.x - P.x;
       const dy = r.y - hc.y;
-      if (canHit && !r.dead && Math.abs(dx) < hc.r + 8 && Math.abs(dy) < hc.r + 4) {
+      if (canHit && !r.dead && Math.abs(dx) < hc.r + 8 && Math.abs(dy) < hc.r + 2 + slack) {
         if (warp) {
           r.dead = true;
           smash(r.x + camX, r.y);
@@ -844,7 +853,7 @@ function simulate(dt: number) {
   probes = probes.filter((r) => r.x > -40 && !(r.dead && r.x > P.x));
 
   // raggi a tutto schermo: avviso, carica, fuoco
-  if (playing && !autopilot && dist > 500) {
+  if (playing && !autopilot && dist > 1200) {
     beamT -= dt;
     if (beamT <= 0 && !beams.length) {
       const H = bandBot() - bandTop();
@@ -855,7 +864,7 @@ function simulate(dt: number) {
       let chosen = lanes.filter((_, i) => !skip.has(i));
       if (k === 0) chosen = [Math.round(clamp(P.y, bandTop() + 10, bandBot() - 10))];
       for (const y of chosen) beams.push({ y, t: 0, phase: "warn", near: false });
-      beamT = rand(9, 14) - D() * 4;
+      beamT = rand(14, 20) - D() * 9;
     }
   }
   let firing = false;
@@ -877,7 +886,7 @@ function simulate(dt: number) {
         b.t = 0;
       }
       const dy = Math.abs(b.y - hc.y);
-      if (canHit && dy < hc.r + 3) {
+      if (canHit && dy < hc.r + 1 + slack) {
         if (!warp) hit("zap");
       } else if (dy < hc.r + 16) b.near = true;
       if (rnd() < 0.6) parts.push({ x: camX + rand(0, VW), y: b.y + rand(-2, 2), vx: rand(-60, 60), vy: rand(-80, 80), life: 0.3, max: 0.3, color: pick(SPARK), size: 1, grav: 0, kind: "sq" });
